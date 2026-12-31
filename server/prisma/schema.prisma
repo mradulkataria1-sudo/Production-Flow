@@ -1,0 +1,257 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           Int           @id @default(autoincrement())
+  name         String
+  email        String        @unique
+  passwordHash String
+  role         String        @default("TEAM_MEMBER") // ADMIN, PRODUCTION_MANAGER, TEAM_MEMBER
+  isActive     Boolean       @default(true)
+  mustChangePassword Boolean @default(false)
+  createdAt    DateTime      @default(now())
+  employee     Employee?
+  logs         ActivityLog[]
+}
+
+model Team {
+  id          Int        @id @default(autoincrement())
+  name        String     @unique
+  description String?
+  shift       String     @default("Morning (06:00 - 14:00)")
+  employees   Employee[]
+}
+
+model Employee {
+  id            Int                 @id @default(autoincrement())
+  userId        Int?                @unique
+  user          User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+  name          String
+  email         String              @unique
+  position      String
+  teamId        Int?
+  team          Team?               @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  maxCapacity   Int                 @default(40) // Weekly hours or max concurrent points
+  createdAt     DateTime            @default(now())
+  skills        EmployeeSkill[]
+  workOrders    WorkOrder[]
+  dailyUpdates  DailyUpdate[]
+  inspections   QualityInspection[]
+}
+
+model EmployeeSkill {
+  id          Int      @id @default(autoincrement())
+  employeeId  Int
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  skillName   String
+  proficiency String   @default("Intermediate") // Beginner, Intermediate, Expert
+}
+
+model Product {
+  id               Int               @id @default(autoincrement())
+  name             String
+  sku              String            @unique
+  description      String?
+  category         String            @default("Industrial")
+  createdAt        DateTime          @default(now())
+  stages           ProductStage[]
+  productionOrders ProductionOrder[]
+}
+
+model ProductStage {
+  id               Int         @id @default(autoincrement())
+  productId        Int
+  product          Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  name             String
+  sequenceOrder    Int
+  estimatedMinutes Int         @default(60)
+  requiredSkill    String?
+  machineType      String?
+  workOrders       WorkOrder[]
+}
+
+model ProductionOrder {
+  id          Int         @id @default(autoincrement())
+  orderNumber String      @unique
+  productId   Int
+  product     Product     @relation(fields: [productId], references: [id], onDelete: Restrict)
+  quantity    Int
+  priority    String      @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  status      String      @default("PLANNED") // PLANNED, IN_PROGRESS, COMPLETED, DELAYED, CANCELLED
+  deadline    DateTime
+  completedAt DateTime?
+  createdAt   DateTime    @default(now())
+  workOrders  WorkOrder[]
+
+  @@index([status])
+}
+
+model WorkOrder {
+  id                Int                     @id @default(autoincrement())
+  productionOrderId Int
+  productionOrder   ProductionOrder         @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
+  stageId           Int?
+  stage             ProductStage?           @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  title             String
+  status            String                  @default("TO_DO") // TO_DO, READY, IN_PROGRESS, BLOCKED, COMPLETED
+  priority          String                  @default("MEDIUM")
+  assignedToId      Int?
+  assignedTo        Employee?               @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+  machineId         Int?
+  machine           Machine?                @relation(fields: [machineId], references: [id], onDelete: SetNull)
+  isBlocked         Boolean                 @default(false)
+  blockerReason     String?
+  blockType         String?                 // MANUAL, MACHINE, QA  (why the order is blocked)
+  estimatedMinutes  Int                     @default(60)
+  actualMinutes     Int?
+  startedAt         DateTime?
+  completedAt       DateTime?
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+  dependencies      WorkOrderDependency[]   @relation("DependentTask")
+  dependents        WorkOrderDependency[]   @relation("PrerequisiteTask")
+  inspections       QualityInspection[]
+
+  @@index([status])
+  @@index([productionOrderId])
+  @@index([assignedToId])
+  @@index([machineId])
+}
+
+model WorkOrderDependency {
+  id                  Int       @id @default(autoincrement())
+  workOrderId         Int
+  workOrder           WorkOrder @relation("DependentTask", fields: [workOrderId], references: [id], onDelete: Cascade)
+  dependsOnWorkOrderId Int
+  dependsOnWorkOrder  WorkOrder @relation("PrerequisiteTask", fields: [dependsOnWorkOrderId], references: [id], onDelete: Cascade)
+
+  @@unique([workOrderId, dependsOnWorkOrderId])
+}
+
+model Machine {
+  id         Int            @id @default(autoincrement())
+  name       String
+  code       String         @unique
+  type       String
+  status     String         @default("AVAILABLE") // AVAILABLE, IN_USE, MAINTENANCE, BREAKDOWN
+  location   String         @default("Bay A")
+  createdAt  DateTime       @default(now())
+  events     MachineEvent[]
+  workOrders WorkOrder[]
+}
+
+model MachineEvent {
+  id          Int       @id @default(autoincrement())
+  machineId   Int
+  machine     Machine   @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  eventType   String    // BREAKDOWN, MAINTENANCE, REPAIR_COMPLETE
+  description String
+  startTime   DateTime  @default(now())
+  endTime     DateTime?
+  downtimeMin Int       @default(0)
+  resolved    Boolean   @default(false)
+}
+
+model BacklogItem {
+  id                 Int                @id @default(autoincrement())
+  title              String
+  description        String
+  category           String             @default("Process Improvement") // Process Improvement, Safety, Tooling, Quality
+  priority           String             @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  acceptanceCriteria String
+  storyPoints        Int                @default(3)
+  status             String             @default("BACKLOG") // BACKLOG, IN_SPRINT, DONE
+  createdAt          DateTime           @default(now())
+  sprintItems        SprintItem[]
+  sourceActions      ImprovementAction[]
+}
+
+model Sprint {
+  id            Int            @id @default(autoincrement())
+  name          String
+  goal          String
+  startDate     DateTime
+  endDate       DateTime
+  capacityPoints Int           @default(30)
+  status        String         @default("PLANNED") // PLANNED, ACTIVE, COMPLETED
+  createdAt     DateTime       @default(now())
+  items         SprintItem[]
+  dailyUpdates  DailyUpdate[]
+  retrospective Retrospective?
+}
+
+model SprintItem {
+  id            Int         @id @default(autoincrement())
+  sprintId      Int
+  sprint        Sprint      @relation(fields: [sprintId], references: [id], onDelete: Cascade)
+  backlogItemId Int
+  backlogItem   BacklogItem @relation(fields: [backlogItemId], references: [id], onDelete: Cascade)
+  sprintStatus  String      @default("TO_DO") // TO_DO, IN_PROGRESS, DONE
+
+  @@unique([sprintId, backlogItemId])
+}
+
+model DailyUpdate {
+  id         Int      @id @default(autoincrement())
+  sprintId   Int?
+  sprint     Sprint?  @relation(fields: [sprintId], references: [id], onDelete: SetNull)
+  employeeId Int
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  date       DateTime @default(now())
+  yesterday  String
+  today      String
+  blockers   String?
+}
+
+model Retrospective {
+  id               Int                 @id @default(autoincrement())
+  sprintId         Int                 @unique
+  sprint           Sprint              @relation(fields: [sprintId], references: [id], onDelete: Cascade)
+  sprintResults    String
+  wentWell         String
+  needsImprovement String
+  createdAt        DateTime            @default(now())
+  actions          ImprovementAction[]
+}
+
+model ImprovementAction {
+  id              Int           @id @default(autoincrement())
+  retrospectiveId Int
+  retrospective   Retrospective @relation(fields: [retrospectiveId], references: [id], onDelete: Cascade)
+  title           String
+  owner           String
+  priority        String        @default("MEDIUM")
+  storyPoints     Int           @default(3)
+  converted       Boolean       @default(false)
+  backlogItemId   Int?
+  backlogItem     BacklogItem?  @relation(fields: [backlogItemId], references: [id], onDelete: SetNull)
+}
+
+model QualityInspection {
+  id           Int       @id @default(autoincrement())
+  workOrderId  Int
+  workOrder    WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  inspectorId  Int
+  inspector    Employee  @relation(fields: [inspectorId], references: [id], onDelete: Cascade)
+  result       String    // PASS, FAIL
+  defectType   String?
+  defectCount  Int       @default(0)
+  notes        String?
+  inspectedAt  DateTime  @default(now())
+}
+
+model ActivityLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String
+  entity    String
+  details   String
+  createdAt DateTime @default(now())
+}
